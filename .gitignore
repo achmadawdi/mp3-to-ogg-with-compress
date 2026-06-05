@@ -1,0 +1,15 @@
+node_modules/
+bun.lockb
+
+# Keep only the example project in version control.
+project/*
+!project/example/
+!project/example/**
+
+# Generated converter output.
+project/*/output/**/*.ogg
+
+# Local/editor files.
+.env
+.DS_Store
+Thumbs.db
