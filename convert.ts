@@ -1,39 +1,33 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as clack from "@clack/prompts";
-import { Command } from "commander";
+import {
+  COMPRESSION_PRESETS,
+  buildWorkList,
+  checkFfmpegAvailable,
+  discoverMp3s,
+  formatBytes,
+  compressionRatio,
+  listProjects,
+  parseCliOptions,
+  resolveProjectPath,
+  runConversions,
+  summarizeSizes,
+  type ConversionOutcome,
+} from "./convert.lib.ts";
 
 const PROJECT_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PROJECTS_ROOT = path.join(PROJECT_ROOT, "project");
 
-const COMPRESSION_PRESETS = [
-  { value: 3, label: "Small", hint: "~80–96 kbps, smallest files" },
-  { value: 5, label: "Balanced", hint: "~112 kbps, recommended" },
-  { value: 7, label: "High", hint: "~128–160 kbps" },
-  { value: 9, label: "Best", hint: "~192+ kbps, largest files" },
-] as const;
-
-const COMPRESSION_BY_NAME: Record<string, number> = {
-  small: 3,
-  balanced: 5,
-  high: 7,
-  best: 9,
-};
-
-type Options = {
-  project?: string;
-  quality?: number;
-  force: boolean;
-  dryRun: boolean;
-  list: boolean;
-  interactive: boolean;
-};
+function exitWithError(message: string): never {
+  console.error(`Error: ${message}`);
+  process.exit(1);
+}
 
 function checkFfmpeg(): void {
-  if (!Bun.which("ffmpeg")) {
+  if (!checkFfmpegAvailable()) {
     console.error(
       "Error: ffmpeg not found on PATH.\n" +
         "Install FFmpeg and ensure it is available in your terminal:\n" +
@@ -44,129 +38,15 @@ function checkFfmpeg(): void {
   }
 }
 
-async function discoverMp3s(projectDir: string): Promise<string[]> {
-  const outputDir = path.join(projectDir, "output");
-  const files: string[] = [];
-
-  async function walk(dir: string): Promise<void> {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (fullPath !== outputDir && !fullPath.startsWith(outputDir + path.sep)) {
-          await walk(fullPath);
-        }
-      } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".mp3")) {
-        if (!fullPath.startsWith(outputDir + path.sep) && fullPath !== outputDir) {
-          files.push(fullPath);
-        }
-      }
-    }
-  }
-
-  await walk(projectDir);
-  return files.sort();
-}
-
-function outputPathFor(inputFile: string, projectDir: string): string {
-  const relative = path.relative(projectDir, inputFile);
-  const parsed = path.parse(relative);
-  const oggRelative = path.join(parsed.dir, `${parsed.name}.ogg`);
-  return path.join(projectDir, "output", oggRelative);
-}
-
-async function shouldSkip(src: string, dst: string, force: boolean): Promise<boolean> {
-  if (force) return false;
-  try {
-    const [srcStat, dstStat] = await Promise.all([stat(src), stat(dst)]);
-    return dstStat.mtimeMs >= srcStat.mtimeMs;
-  } catch {
-    return false;
-  }
-}
-
-function runFfmpeg(src: string, dst: string, quality: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(
-      "ffmpeg",
-      [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        src,
-        "-c:a",
-        "libvorbis",
-        "-q:a",
-        String(quality),
-        "-y",
-        dst,
-      ],
-      { stdio: ["ignore", "ignore", "pipe"] },
-    );
-
-    let stderr = "";
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-
-    proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}`));
-    });
-    proc.on("error", reject);
-  });
-}
-
-async function convertFile(src: string, dst: string, quality: number): Promise<void> {
-  await mkdir(path.dirname(dst), { recursive: true });
-  await runFfmpeg(src, dst, quality);
-}
-
-async function listProjects(): Promise<string[]> {
-  try {
-    const entries = await readdir(PROJECTS_ROOT, { withFileTypes: true });
-    return entries
-      .filter((e) => e.isDirectory())
-      .map((e) => path.join(PROJECTS_ROOT, e.name))
-      .sort();
-  } catch {
-    return [];
-  }
-}
-
 function formatProjectChoice(projectDir: string, mp3Count: number): string {
   const label = mp3Count === 1 ? "file" : "files";
   return `${path.basename(projectDir)} (${mp3Count} MP3 ${label})`;
 }
 
-async function resolveProjectPath(raw: string): Promise<string> {
-  let resolved = path.isAbsolute(raw) ? raw : path.join(PROJECT_ROOT, raw);
-  resolved = path.resolve(resolved);
-
-  try {
-    const s = await stat(resolved);
-    if (s.isDirectory()) return resolved;
-  } catch {
-    // continue
-  }
-
-  const candidate = path.resolve(PROJECTS_ROOT, raw);
-  try {
-    const s = await stat(candidate);
-    if (s.isDirectory()) return candidate;
-  } catch {
-    // continue
-  }
-
-  return resolved;
-}
-
 async function selectProjectFolder(): Promise<string> {
-  const projects = await listProjects();
+  const projects = await listProjects(PROJECTS_ROOT);
   if (projects.length === 0) {
-    console.error(`Error: no projects found under ${PROJECTS_ROOT}`);
-    process.exit(1);
+    exitWithError(`no projects found under ${PROJECTS_ROOT}`);
   }
 
   const options: { value: string; label: string }[] = [];
@@ -210,13 +90,8 @@ async function selectCompressionLevel(): Promise<number> {
   return selected as number;
 }
 
-function resolveCompressionName(name: string): number | null {
-  const quality = COMPRESSION_BY_NAME[name.toLowerCase()];
-  return quality ?? null;
-}
-
 async function printProjects(): Promise<void> {
-  const projects = await listProjects();
+  const projects = await listProjects(PROJECTS_ROOT);
   if (projects.length === 0) {
     console.log(`No projects found under ${PROJECTS_ROOT}`);
     return;
@@ -229,67 +104,70 @@ async function printProjects(): Promise<void> {
   }
 }
 
-function parseCli(): Options {
-  const program = new Command()
-    .name("convert")
-    .description("Convert MP3 files to compressed OGG (Vorbis)")
-    .option("-p, --project <path>", "Project folder under project/ (skips picker)")
-    .option("-q, --quality <n>", "Vorbis quality 0-10 (skips compression picker)")
-    .option(
-      "-c, --compression <level>",
-      "Preset: small, balanced, high, best (skips compression picker)",
-    )
-    .option("--force", "Re-encode even if output already exists", false)
-    .option("--dry-run", "Show planned conversions without encoding", false)
-    .option("--list", "List available projects under project/", false);
-
-  program.parse();
-  const opts = program.opts<{
-    project?: string;
-    quality?: string;
-    compression?: string;
-    force: boolean;
-    dryRun: boolean;
-    list: boolean;
-  }>();
-
-  if (opts.quality !== undefined && opts.compression !== undefined) {
-    console.error("Error: use either --quality or --compression, not both");
-    process.exit(1);
+function printOutcomes(
+  outcomes: ConversionOutcome[],
+  skipped: string[],
+  interactive: boolean,
+  dryRun: boolean,
+): void {
+  for (const src of skipped) {
+    console.log(`  skipped (up-to-date): ${path.basename(src)}`);
   }
 
-  let quality: number | undefined;
-  if (opts.quality !== undefined) {
-    quality = Number(opts.quality);
-    if (!Number.isInteger(quality) || quality < 0 || quality > 10) {
-      console.error("Error: quality must be an integer from 0 to 10");
-      process.exit(1);
+  const { totalSrc, totalDst, lines } = summarizeSizes(outcomes);
+
+  if (interactive) {
+    if (dryRun) {
+      for (const outcome of outcomes) {
+        if (outcome.status !== "planned") continue;
+        const size =
+          outcome.srcBytes !== undefined
+            ? ` (${formatBytes(outcome.srcBytes)} source)`
+            : "";
+        console.log(`Would convert: ${path.relative(PROJECT_ROOT, outcome.src)}${size}`);
+        console.log(`          ->  ${path.relative(PROJECT_ROOT, outcome.dst)}`);
+      }
     }
-  } else if (opts.compression !== undefined) {
-    const preset = resolveCompressionName(opts.compression);
-    if (preset === null) {
-      console.error(
-        "Error: compression must be one of: small, balanced, high, best",
+    if (lines.length > 0) {
+      console.log("\nCompression:");
+      for (const line of lines) console.log(line);
+    }
+    if (totalSrc > 0) {
+      console.log(
+        `Total: ${formatBytes(totalSrc)} -> ${formatBytes(totalDst)} (${compressionRatio(totalSrc, totalDst)})`,
       );
-      process.exit(1);
     }
-    quality = preset;
+    return;
   }
 
-  const interactive = quality === undefined;
+  for (const outcome of outcomes) {
+    if (outcome.status === "planned") {
+      const size =
+        outcome.srcBytes !== undefined ? ` (${formatBytes(outcome.srcBytes)} source)` : "";
+      console.log(`Would convert: ${path.relative(PROJECT_ROOT, outcome.src)}${size}`);
+      console.log(`          ->  ${path.relative(PROJECT_ROOT, outcome.dst)}`);
+    }
+    if (outcome.status === "failed") {
+      console.error(`\nFailed: ${outcome.src}`);
+      console.error(outcome.error);
+    }
+  }
 
-  return {
-    project: opts.project,
-    quality,
-    force: opts.force,
-    dryRun: opts.dryRun,
-    list: opts.list,
-    interactive,
-  };
+  if (lines.length > 0) {
+    console.log("\nCompression:");
+    for (const line of lines) console.log(line);
+    console.log(
+      `Total: ${formatBytes(totalSrc)} -> ${formatBytes(totalDst)} (${compressionRatio(totalSrc, totalDst)})`,
+    );
+  }
 }
 
 async function main(): Promise<number> {
-  const opts = parseCli();
+  const parsed = parseCliOptions();
+  if (!parsed.ok) {
+    exitWithError(parsed.error);
+  }
+  const opts = parsed.options;
 
   if (opts.list) {
     await printProjects();
@@ -301,7 +179,7 @@ async function main(): Promise<number> {
   }
 
   const projectDir = opts.project
-    ? await resolveProjectPath(opts.project)
+    ? await resolveProjectPath(opts.project, PROJECT_ROOT, PROJECTS_ROOT)
     : await selectProjectFolder();
 
   const quality = opts.quality ?? (await selectCompressionLevel());
@@ -335,53 +213,56 @@ async function main(): Promise<number> {
     checkFfmpeg();
   }
 
-  let converted = 0;
-  let skipped = 0;
-  let failed = 0;
+  const { work, skipped } = await buildWorkList(mp3Files, projectDir, opts.force);
+  const jobs = opts.interactive ? 1 : opts.jobs;
 
   const spinner = opts.dryRun ? null : clack.spinner();
-  spinner?.start("Converting...");
-
-  for (const src of mp3Files) {
-    const dst = outputPathFor(src, projectDir);
-
-    if (await shouldSkip(src, dst, opts.force)) {
-      skipped++;
-      continue;
-    }
-
-    if (opts.dryRun) {
-      console.log(`Would convert: ${path.relative(PROJECT_ROOT, src)}`);
-      console.log(
-        `          ->  ${path.relative(PROJECT_ROOT, dst)} (${presetLabel}, q=${quality})`,
-      );
-      converted++;
-      continue;
-    }
-
-    spinner?.message(`Converting ${path.basename(src)}...`);
-
-    try {
-      await convertFile(src, dst, quality);
-      converted++;
-    } catch (err) {
-      failed++;
-      console.error(`\nFailed: ${src}`);
-      if (err instanceof Error && err.message) {
-        console.error(err.message);
-      }
-    }
-  }
+  const useProgressLine =
+    !opts.interactive && !opts.dryRun && process.stdout.isTTY;
 
   if (spinner) {
-    if (failed > 0) spinner.stop("Conversion finished with errors");
-    else spinner.stop("Conversion complete");
+    spinner.start("Converting...");
+  } else if (useProgressLine && work.length > 0) {
+    process.stdout.write(`Converting 0/${work.length}...`);
   }
+
+  const outcomes = await runConversions(
+    work,
+    quality,
+    jobs,
+    opts.dryRun,
+    (done, total, current) => {
+      if (spinner) {
+        spinner.message(
+          current
+            ? `Converting ${done}/${total}: ${current}...`
+            : `Converting ${done}/${total}...`,
+        );
+      } else if (useProgressLine) {
+        process.stdout.write(`\rConverting ${done}/${total}...`);
+      }
+    },
+  );
+
+  if (useProgressLine && work.length > 0) {
+    process.stdout.write("\n");
+  }
+
+  const converted = outcomes.filter(
+    (o) => o.status === "converted" || o.status === "planned",
+  ).length;
+  const failed = outcomes.filter((o) => o.status === "failed").length;
+
+  if (spinner) {
+    spinner.stop(failed > 0 ? "Conversion finished with errors" : "Conversion complete");
+  }
+
+  printOutcomes(outcomes, skipped, opts.interactive, opts.dryRun);
 
   const action = opts.dryRun ? "Planned" : "Done";
   const summary =
-    `${action}: ${converted} converted, ${skipped} skipped, ${failed} failed ` +
-    `(${presetLabel}, q=${quality}) -> ${path.relative(PROJECT_ROOT, outputDir)}`;
+    `${action}: ${converted} converted, ${skipped.length} skipped, ${failed} failed ` +
+    `(${presetLabel}, q=${quality}, jobs=${jobs}) -> ${path.relative(PROJECT_ROOT, outputDir)}`;
 
   if (opts.interactive && !opts.dryRun) {
     clack.outro(summary);

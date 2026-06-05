@@ -42,6 +42,7 @@ sudo apt install ffmpeg      # Debian/Ubuntu
 
 ```powershell
 bun install
+bun test
 ```
 
 ## Folder layout
@@ -60,6 +61,18 @@ project/
         another.ogg
 ```
 
+### Project folder typo
+
+If you created a folder with the old typo name, rename it locally:
+
+| Old (typo) | Correct |
+|------------|---------|
+| `SoundNarative-Gautlet` | `SoundNarative-Gauntlet` |
+
+```powershell
+Rename-Item project\SoundNarative-Gautlet project\SoundNarative-Gauntlet
+```
+
 ## Usage
 
 Run the converter and pick a project with the arrow keys:
@@ -68,32 +81,28 @@ Run the converter and pick a project with the arrow keys:
 bun run convert
 ```
 
-Or:
+Skip the menus (scripts / CI):
 
 ```powershell
-bun convert.ts
+bun convert.ts -p SoundEffect -c balanced
+bun convert.ts -p project/SoundEffect --jobs 4 --force
 ```
 
-Skip the menu and pass a project path (useful for scripts):
-
-```powershell
-bun convert.ts -p SoundEffect
-bun convert.ts -p project/SoundEffect
-```
-
-List available projects without converting:
+List available projects:
 
 ```powershell
 bun convert.ts --list
 ```
 
-Preview conversions without encoding:
+Preview without encoding:
 
 ```powershell
 bun convert.ts --dry-run
 ```
 
-When you run `bun run convert` interactively, you pick a **compression level** after choosing the project (arrow keys):
+### Compression levels
+
+Interactive mode shows a picker after you choose the project:
 
 | Level | Vorbis `-q` | Approx. bitrate |
 |-------|-------------|-----------------|
@@ -102,29 +111,30 @@ When you run `bun run convert` interactively, you pick a **compression level** a
 | High | 7 | ~128–160 kbps |
 | Best | 9 | ~192+ kbps |
 
-Use flags to skip the compression picker:
-
 ```powershell
 bun convert.ts --compression small
-bun convert.ts --compression balanced
 bun convert.ts -c high -p SoundEffect
 bun convert.ts --quality 4
 ```
 
-Re-encode files that already have output:
+### Parallel conversion
+
+Non-interactive runs encode up to **4 files at once** by default (`--jobs`). Interactive mode stays sequential for a stable terminal UI.
 
 ```powershell
-bun convert.ts --force
+bun convert.ts -p SoundEffect --jobs 8
 ```
 
-## Quality guide
+Progress in non-interactive mode: `Converting 3/15...`
 
-| Quality | Approx. bitrate | Use case |
-|---------|-----------------|----------|
-| 3–4 | ~80–96 kbps | Smaller files |
-| **5** (default) | ~112 kbps | Balanced |
-| 6–7 | ~128–160 kbps | Higher quality |
-| 8–10 | ~192+ kbps | Near-transparent |
+### File size summary
+
+After conversion, the CLI prints per-file and total size changes:
+
+```text
+  track.mp3: 4.2 MB -> 1.8 MB (57% smaller)
+Total: 48.1 MB -> 21.3 MB (56% smaller)
+```
 
 ## CLI reference
 
@@ -134,6 +144,15 @@ bun convert.ts --force
 | (interactive) | compression picker | Small / Balanced / High / Best |
 | `-c`, `--compression` | picker | Preset: `small`, `balanced`, `high`, `best` |
 | `-q`, `--quality` | picker | Raw Vorbis quality 0–10 |
+| `-j`, `--jobs` | `4` | Parallel FFmpeg jobs (non-interactive only) |
 | `--force` | off | Re-encode existing outputs |
 | `--dry-run` | off | Show planned conversions only |
 | `--list` | off | List projects under `project/` |
+
+## Development
+
+```powershell
+bun test
+```
+
+CI runs tests and verifies FFmpeg is available on the runner.

@@ -4,10 +4,14 @@
   "type": "module",
   "scripts": {
     "convert": "bun run convert.ts",
-    "start": "bun run convert.ts"
+    "start": "bun run convert.ts",
+    "test": "bun test"
   },
   "dependencies": {
     "@clack/prompts": "^0.10.0",
     "commander": "^13.1.0"
+  },
+  "devDependencies": {
+    "bun-types": "^1.2.0"
   }
 }

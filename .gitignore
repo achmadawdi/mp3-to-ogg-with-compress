@@ -11,5 +11,7 @@ project/*/output/**/*.ogg
 
 # Local/editor files.
 .env
+debug-*.log
+.cursor/
 .DS_Store
 Thumbs.db
