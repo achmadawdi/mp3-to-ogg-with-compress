@@ -47,30 +47,22 @@ bun test
 
 ## Folder layout
 
-Each project is one folder under `project/`. Drop MP3 files in the project folder; converted OGG files go in `project/<name>/output/`.
+Each project is one folder under `project/`. Drop MP3 files in that folder; converted OGG files go in `project/<name>/output/`.
+
+Only `project/example/` is tracked in git as a sample layout. Add your own folders under `project/` locally (they stay out of version control).
 
 ```
 project/
-  SoundEffect/
-    Level-Start-Intro-SFX.mp3
+  example/              # sample project (in repo)
+    track.mp3
     subfolder/
       another.mp3
-    output/
-      Level-Start-Intro-SFX.ogg
+    output/             # generated; .ogg files are gitignored
+      track.ogg
       subfolder/
         another.ogg
-```
-
-### Project folder typo
-
-If you created a folder with the old typo name, rename it locally:
-
-| Old (typo) | Correct |
-|------------|---------|
-| `SoundNarative-Gautlet` | `SoundNarative-Gauntlet` |
-
-```powershell
-Rename-Item project\SoundNarative-Gautlet project\SoundNarative-Gauntlet
+  my-game-audio/         # your local project (not in repo)
+    ...
 ```
 
 ## Usage
@@ -84,8 +76,8 @@ bun run convert
 Skip the menus (scripts / CI):
 
 ```powershell
-bun convert.ts -p SoundEffect -c balanced
-bun convert.ts -p project/SoundEffect --jobs 4 --force
+bun convert.ts -p example -c balanced
+bun convert.ts -p project/my-game-audio --jobs 4 --force
 ```
 
 List available projects:
@@ -113,7 +105,7 @@ Interactive mode shows a picker after you choose the project:
 
 ```powershell
 bun convert.ts --compression small
-bun convert.ts -c high -p SoundEffect
+bun convert.ts -c high -p example
 bun convert.ts --quality 4
 ```
 
@@ -122,7 +114,7 @@ bun convert.ts --quality 4
 Non-interactive runs encode up to **4 files at once** by default (`--jobs`). Interactive mode stays sequential for a stable terminal UI.
 
 ```powershell
-bun convert.ts -p SoundEffect --jobs 8
+bun convert.ts -p example --jobs 8
 ```
 
 Progress in non-interactive mode: `Converting 3/15...`
@@ -155,4 +147,4 @@ Total: 48.1 MB -> 21.3 MB (56% smaller)
 bun test
 ```
 
-CI runs tests and verifies FFmpeg is available on the runner.
+CI installs FFmpeg on the runner, then runs `bun test`.
