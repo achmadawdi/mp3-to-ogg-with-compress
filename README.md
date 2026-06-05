@@ -93,9 +93,21 @@ Preview conversions without encoding:
 bun convert.ts --dry-run
 ```
 
-Adjust compression (Vorbis quality 0–10, default `5`):
+When you run `bun run convert` interactively, you pick a **compression level** after choosing the project (arrow keys):
+
+| Level | Vorbis `-q` | Approx. bitrate |
+|-------|-------------|-----------------|
+| Small | 3 | ~80–96 kbps |
+| Balanced | 5 | ~112 kbps (default) |
+| High | 7 | ~128–160 kbps |
+| Best | 9 | ~192+ kbps |
+
+Use flags to skip the compression picker:
 
 ```powershell
+bun convert.ts --compression small
+bun convert.ts --compression balanced
+bun convert.ts -c high -p SoundEffect
 bun convert.ts --quality 4
 ```
 
@@ -119,7 +131,9 @@ bun convert.ts --force
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-p`, `--project` | arrow-key picker | Project folder (skips menu when set) |
-| `-q`, `--quality` | `5` | Vorbis quality 0–10 |
+| (interactive) | compression picker | Small / Balanced / High / Best |
+| `-c`, `--compression` | picker | Preset: `small`, `balanced`, `high`, `best` |
+| `-q`, `--quality` | picker | Raw Vorbis quality 0–10 |
 | `--force` | off | Re-encode existing outputs |
 | `--dry-run` | off | Show planned conversions only |
 | `--list` | off | List projects under `project/` |

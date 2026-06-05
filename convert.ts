@@ -9,12 +9,27 @@ import { Command } from "commander";
 const PROJECT_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PROJECTS_ROOT = path.join(PROJECT_ROOT, "project");
 
+const COMPRESSION_PRESETS = [
+  { value: 3, label: "Small", hint: "~80–96 kbps, smallest files" },
+  { value: 5, label: "Balanced", hint: "~112 kbps, recommended" },
+  { value: 7, label: "High", hint: "~128–160 kbps" },
+  { value: 9, label: "Best", hint: "~192+ kbps, largest files" },
+] as const;
+
+const COMPRESSION_BY_NAME: Record<string, number> = {
+  small: 3,
+  balanced: 5,
+  high: 7,
+  best: 9,
+};
+
 type Options = {
   project?: string;
-  quality: number;
+  quality?: number;
   force: boolean;
   dryRun: boolean;
   list: boolean;
+  interactive: boolean;
 };
 
 function checkFfmpeg(): void {
@@ -163,7 +178,6 @@ async function selectProjectFolder(): Promise<string> {
     });
   }
 
-  clack.intro("MP3 to OGG converter");
   const selected = await clack.select({
     message: "Select project to convert",
     options,
@@ -175,6 +189,30 @@ async function selectProjectFolder(): Promise<string> {
   }
 
   return selected as string;
+}
+
+async function selectCompressionLevel(): Promise<number> {
+  const selected = await clack.select({
+    message: "Select compression level",
+    options: COMPRESSION_PRESETS.map((preset) => ({
+      value: preset.value,
+      label: preset.label,
+      hint: preset.hint,
+    })),
+    initialValue: 5,
+  });
+
+  if (clack.isCancel(selected)) {
+    clack.cancel("Cancelled.");
+    process.exit(0);
+  }
+
+  return selected as number;
+}
+
+function resolveCompressionName(name: string): number | null {
+  const quality = COMPRESSION_BY_NAME[name.toLowerCase()];
+  return quality ?? null;
 }
 
 async function printProjects(): Promise<void> {
@@ -196,7 +234,11 @@ function parseCli(): Options {
     .name("convert")
     .description("Convert MP3 files to compressed OGG (Vorbis)")
     .option("-p, --project <path>", "Project folder under project/ (skips picker)")
-    .option("-q, --quality <n>", "Vorbis quality 0-10", "5")
+    .option("-q, --quality <n>", "Vorbis quality 0-10 (skips compression picker)")
+    .option(
+      "-c, --compression <level>",
+      "Preset: small, balanced, high, best (skips compression picker)",
+    )
     .option("--force", "Re-encode even if output already exists", false)
     .option("--dry-run", "Show planned conversions without encoding", false)
     .option("--list", "List available projects under project/", false);
@@ -204,17 +246,37 @@ function parseCli(): Options {
   program.parse();
   const opts = program.opts<{
     project?: string;
-    quality: string;
+    quality?: string;
+    compression?: string;
     force: boolean;
     dryRun: boolean;
     list: boolean;
   }>();
 
-  const quality = Number(opts.quality);
-  if (!Number.isInteger(quality) || quality < 0 || quality > 10) {
-    console.error("Error: quality must be an integer from 0 to 10");
+  if (opts.quality !== undefined && opts.compression !== undefined) {
+    console.error("Error: use either --quality or --compression, not both");
     process.exit(1);
   }
+
+  let quality: number | undefined;
+  if (opts.quality !== undefined) {
+    quality = Number(opts.quality);
+    if (!Number.isInteger(quality) || quality < 0 || quality > 10) {
+      console.error("Error: quality must be an integer from 0 to 10");
+      process.exit(1);
+    }
+  } else if (opts.compression !== undefined) {
+    const preset = resolveCompressionName(opts.compression);
+    if (preset === null) {
+      console.error(
+        "Error: compression must be one of: small, balanced, high, best",
+      );
+      process.exit(1);
+    }
+    quality = preset;
+  }
+
+  const interactive = quality === undefined;
 
   return {
     project: opts.project,
@@ -222,6 +284,7 @@ function parseCli(): Options {
     force: opts.force,
     dryRun: opts.dryRun,
     list: opts.list,
+    interactive,
   };
 }
 
@@ -233,9 +296,18 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  if (opts.interactive) {
+    clack.intro("MP3 to OGG converter");
+  }
+
   const projectDir = opts.project
     ? await resolveProjectPath(opts.project)
     : await selectProjectFolder();
+
+  const quality = opts.quality ?? (await selectCompressionLevel());
+  const presetLabel =
+    COMPRESSION_PRESETS.find((p) => p.value === quality)?.label ??
+    `custom (q=${quality})`;
 
   let projectStat;
   try {
@@ -280,7 +352,9 @@ async function main(): Promise<number> {
 
     if (opts.dryRun) {
       console.log(`Would convert: ${path.relative(PROJECT_ROOT, src)}`);
-      console.log(`          ->  ${path.relative(PROJECT_ROOT, dst)}`);
+      console.log(
+        `          ->  ${path.relative(PROJECT_ROOT, dst)} (${presetLabel}, q=${quality})`,
+      );
       converted++;
       continue;
     }
@@ -288,7 +362,7 @@ async function main(): Promise<number> {
     spinner?.message(`Converting ${path.basename(src)}...`);
 
     try {
-      await convertFile(src, dst, opts.quality);
+      await convertFile(src, dst, quality);
       converted++;
     } catch (err) {
       failed++;
@@ -305,9 +379,11 @@ async function main(): Promise<number> {
   }
 
   const action = opts.dryRun ? "Planned" : "Done";
-  const summary = `${action}: ${converted} converted, ${skipped} skipped, ${failed} failed -> ${path.relative(PROJECT_ROOT, outputDir)}`;
+  const summary =
+    `${action}: ${converted} converted, ${skipped} skipped, ${failed} failed ` +
+    `(${presetLabel}, q=${quality}) -> ${path.relative(PROJECT_ROOT, outputDir)}`;
 
-  if (!opts.dryRun && !opts.project) {
+  if (opts.interactive && !opts.dryRun) {
     clack.outro(summary);
   } else {
     console.log(summary);
